@@ -1,25 +1,42 @@
-# Архітектура Daybar Native
+# Архітектура Daybar
 
-- Sources/DaybarCore/Models.swift: типізовані DTO, дата та статуси.
-- Storage.swift: SQLite3 WAL, події, налаштування, transactional outbox.
-- Secrets.swift: Keychain, secure random, CryptoKit HMAC.
-- Scheduler.swift: due, repeat, ack, вебхук worker.
-- HTTP.swift: Network.framework loopback GET API, Bearer, no redirects.
-- Updates.swift: порівняння версій, валідація метаданих GitHub Releases, SHA-256 та ARM64 Mach-O.
-- Sources/DaybarApp/UpdateManager.swift: явна перевірка й встановлення нової версії, локальна резервна копія .app, перезапуск, без змін у базі даних.
-- Sources/DaybarApp/PlannerModel.swift: композиція, @MainActor, таймери, sleep/wake.
-- Notifications.swift: UserNotifications, нативні дії та fallback.
-- DaybarApp.swift: AppKit NSStatusItem, NSWindow та NSPanel, SwiftUI lifecycle.
-- PlannerView.swift: нативний SwiftUI календар, події, налаштування, ack.
+Платформа: macOS 13+, Apple Silicon. SwiftPM, SwiftUI, AppKit. Поточні модулі:
 
-## Дані й поведінка
+| Шлях | Відповідальність |
+| --- | --- |
+| `Sources/DaybarApp/DaybarApp.swift` | NSStatusItem, меню, головне вікно, панель нагадувань, життєвий цикл |
+| `Sources/DaybarApp/PlannerView.swift` | Календар, редактор подій, примітки, нагадування, налаштування |
+| `Sources/DaybarApp/PlannerModel.swift` | MainActor, стан UI, координація сервісів, таймери та пробудження |
+| `Sources/DaybarApp/Notifications.swift` | UserNotifications, дія «Побачив», звук і резервна панель |
+| `Sources/DaybarApp/UpdateManager.swift` | Перевірка релізів, завантаження, валідація та заміна .app |
+| `Sources/DaybarCore/Models.swift` | DTO, статуси, валідація та календарні діапазони |
+| `Sources/DaybarCore/Storage.swift` | SQLite WAL, події, налаштування, transactional outbox |
+| `Sources/DaybarCore/Scheduler.swift` | Вибірка нагадувань, сервіс доставки вебхуків |
+| `Sources/DaybarCore/Secrets.swift` | Keychain, генератор токенів, HMAC |
+| `Sources/DaybarCore/HTTP.swift` | Loopback HTTP-сервер, Bearer-авторизація, HTTP-клієнт без перенаправлень |
+| `Sources/DaybarCore/Updates.swift` | Порівняння версій, метадані релізів, контрольна сума, ARM64 Mach-O |
+| `Tests/DaybarCoreTests/` | Модульні й інтеграційні тести ядра |
 
-Дані зберігаються у ~/Library/Application Support/Daybar/daybar-native.sqlite. SQLite в локальному каталозі з permissions 0700, не повністю зашифрована (FileVault допомагає захисту пристрою). Секрети API/webhook — Keychain. Доступ до Google Calendar або будь-яких сторонніх джерел відсутній.
+## Зберігання
 
-Pending → fired → acknowledged. Щохвилини перевіряємо активні timed події; pending catch-up 24 год, повтори fired до ack. Після старту та пробудження є додатковий tick. All-day — без сигналу. Перенесення початку скидає ack; notes/title/end не скидають його. UTC ISO8601 у DTO, повний день за локальною timezone. DST repeated hours у сітці не розділені.
+`~/Library/Application Support/Daybar/daybar-native.sqlite` — локальна база SQLite (схема v1). Каталог застосунку має POSIX-права 0700. База не шифрується самим Daybar. Секрет вебхука й токен API — Keychain (service `com.daybar.planner.native`).
 
-Outbox записується в SQLite разом зі зміною події. Перший fire лише один webhook. HMAC на точних байтах payload, HTTPS без redirect, max 8 failures з backoff. Зміна ключа/URL скасовує застарілу чергу. Відправлений in-flight запит скасувати неможливо.
+Події та налаштування незалежні від .app. Редактор нормалізує час до секунд. У JSON дати — ISO 8601 UTC, у SQLite індексовані моменти часу — Unix seconds. Запит дня повертає всі активні події, які перетинають локальний напіввідкритий інтервал доби. Для подій на весь день редактор показує останній день включно, база зберігає виключну кінцеву межу. Повторна година при осінньому переведенні годинника не розділена на дві окремі години сітки.
 
-Read API disabled by default, Network framework NWListener binds IPv4 loopback, bearer auth constant-time, only GET /events/today, no CORS. Не публікувати цей порт в інтернеті. Дані передаються зовнішньому отримувачу лише після вибору destination користувачем.
+## Нагадування і статуси
 
-Застосунок працює поки не завершено процес або поки Mac активний. Не гарантує фонові таймери під час sleep чи shutdown. UI SwiftUI + AppKit, без HTML/Electron/Chromium.
+`pending → fired → acknowledged`
+
+- Планувальник перевіряє події раз на 60 секунд, при старті, збереженні події та пробудженні Mac. Немає гарантії спрацювання точно до секунди.
+- Нова непідтверджена подія може спрацювати, якщо її початок був не більше ніж 24 години тому. Уже активовані (`fired`) повторюються до підтвердження незалежно від цієї межі. Події на весь день не генерують сигнали.
+- Типовий інтервал повторів — 3 хвилини (1–60); вікно нагадування за замовчуванням увімкнене. За відсутності дозволу або помилки подання системного сповіщення використовується звуковий сигнал і панель підтвердження.
+- Зміна початку або типу «увесь день» повертає статус до `pending`. Зміни решти полів самі по собі статус не скидають.
+- Таймери працюють у процесі Daybar. Під час сну Mac або завершення процесу регулярні перевірки не виконуються.
+
+## Зовнішні інтерфейси
+
+Зміни подій (створення, редагування, перший сигнал після переходу в `pending`, підтвердження) і записи outbox зберігаються однією транзакцією. Повторний сигнал для `fired` не створює нової доставки; мережеві ретраї можливі. Контракт і обмеження — [INTEGRATIONS.md](INTEGRATIONS.md).
+
+## Оновлення
+
+UpdateCatalog вибирає новіший недрафтовий реліз із закріпленого репозиторію за версією у тегу. Використовується GitHub SHA-256 digest і розмір asset. UpdateInstaller перевіряє DMG та bundle, створює резервну копію старої .app, встановлює нову з quarantine і намагається перезапустити процес. Локальний календар не замінюється. Це не незалежно підписаний канал; поточні релізи не нотаризовані.

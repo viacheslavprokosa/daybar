@@ -1,14 +1,36 @@
-# Інтеграції
+# Інтеграції Daybar
 
-## Webhook
+Вебхуки й локальний API необов'язкові та за замовчуванням вимкнені. Вони передають дані локального календаря, включно з описом і примітками; налаштовуйте лише довірені отримувачі.
 
-Вкажіть HTTPS URL і ключ щонайменше 16 символів в налаштуваннях. Запити POST мають JSON payload з version=1, deliveryId, type, occurredAt та event. Типи event.created, event.updated, event.fired, event.acknowledged. Модель event: id, source (local), title, description, notes, startAt, endAt, allDay, status, firedAt, acknowledgedAt, lastAlertAt, updatedAt. Дати UTC ISO8601, необов'язкові поля можуть бути відсутні.
+## Вихідні вебхуки
 
-Headers: X-Daybar-Delivery, X-Daybar-Timestamp (Unix seconds), X-Daybar-Signature (sha256=<hex>). HMAC-SHA256 over UTF-8 bytes(timestamp + "." + raw_request_body). Verify before JSON parsing, constant-time compare, timestamp freshness (e.g. 5 min), deduplicate by deliveryId. Receiver must return 2xx. Persistent retries up to 8 failed attempts, exponential backoff; ordering best effort.
+У Налаштування → «Вихідні вебхуки» задайте HTTPS URL без логіна, пароля або фрагмента, секретний ключ щонайменше з 16 символів і натисніть «Зберегти». Порожній URL вимикає доставку. Ключ зберігається в Keychain; раніше збережений ключ можна залишити без змін.
 
-## Read API
+Daybar надсилає POST з `Content-Type: application/json`. Поля: `version` (1), `deliveryId`, `type`, `occurredAt`, `event`.
 
-Enable in settings, copy Bearer token. GET http://127.0.0.1:17379/events/today
-Authorization: Bearer YOUR_TOKEN
+Типи: `event.created`, `event.updated`, `event.fired`, `event.acknowledged`. Видалення не генерує вебхук. `event.fired` створюється при першому спрацюванні поточного циклу статусу, а не при кожному звуковому повторі.
 
-Returns date (YYYY-MM-DD), timeZone, events array including overlapping events. No CORS, no remote access, no write methods. A Custom GPT Action needs separate authenticated HTTPS infrastructure; do not expose the loopback API directly. A Go wrapper can receive HMAC-signed webhooks and provide authorized limited data to a remote client.
+Поля event: `id`, `source` (local), `title`, `description`, `notes`, `startAt`, `endAt`, `allDay`, `status`, `updatedAt`, необов'язкові `firedAt`, `acknowledgedAt`, `lastAlertAt`. Дати ISO 8601 UTC.
+
+### Підпис і доставка
+
+- `X-Daybar-Delivery` — UUID доставки; той самий під час ретраїв.
+- `X-Daybar-Timestamp` — Unix timestamp у секундах, оновлюється для кожної спроби.
+- `X-Daybar-Signature` — `sha256=<hex>`, HMAC-SHA256 від UTF-8 timestamp + "." + точні байти тіла запиту.
+
+На сервері перевіряйте підпис до розбору JSON, порівнюйте його в сталий час, контролюйте свіжість timestamp (наприклад 5 хвилин) і дедуплікуйте deliveryId. Відповідь 2xx означає успіх.
+
+Невдалі доставки зберігаються в SQLite. Черга перевіряється кожні 15 секунд; після збою — експоненційна затримка від 30 секунд, максимум 8 невдалих спроб. Порядок доставки не гарантовано; одержувач повинен бути ідемпотентним. Зміна URL або ключа скасовує попередню чергу, але вже надісланий запит відкликати неможливо.
+
+## Локальний API
+
+У Налаштування → «Локальний API» увімкніть «Дозволити читання подій», збережіть налаштування та натисніть «Копіювати токен».
+
+```bash
+curl -H "Authorization: Bearer YOUR_TOKEN" \
+  http://127.0.0.1:17379/events/today
+```
+
+Відповідь JSON містить `date` (YYYY-MM-DD), `timeZone` і масив `events` з усіма активними подіями, що перетинають сьогоднішню локальну добу. 401 — недійсний токен, 404 — непідтримуваний метод/маршрут. «Змінити токен» анулює старий токен.
+
+Сервер слухає лише IPv4 loopback; немає CORS, віддаленого доступу чи маршрутів запису. Публічний доступ через Custom GPT Action потребує окремого автентифікованого HTTPS-сервісу; не відкривайте порт Daybar напряму в інтернет. Зовнішню обгортку ще не реалізовано в цьому репозиторії.
