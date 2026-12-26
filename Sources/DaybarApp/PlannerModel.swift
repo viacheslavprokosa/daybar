@@ -16,7 +16,7 @@ final class PlannerModel: ObservableObject {
     @Published var notificationStatus = "Не перевірено"
     let store: Storage
     private let vault: KeychainVault
-    private let scheduler: Scheduler
+    private let scheduler: DaybarCore.Scheduler
     private let webhooks: WebhookService
     private let readAPI: ReadAPI
     var notificationManager: NotificationManager?
@@ -32,7 +32,7 @@ final class PlannerModel: ObservableObject {
         let vault = KeychainVault()
         self.store = store
         self.vault = vault
-        scheduler = Scheduler(store: store)
+        scheduler = DaybarCore.Scheduler(store: store)
         webhooks = WebhookService(store: store, secrets: vault)
         readAPI = ReadAPI(store: store, secrets: vault)
         reload()
@@ -125,7 +125,7 @@ final class PlannerModel: ObservableObject {
             try store.set("apiEnabled", String(apiEnabled))
             if launchAtLogin != settings.launchAtLogin {
                 if launchAtLogin { try SMAppService.mainApp.register() }
-                else { try SMAppService.mainApp.unregister() }
+                else { try await SMAppService.mainApp.unregister() }
                 try store.set("launchAtLogin", String(launchAtLogin))
             }
             try await readAPI.configure(enabled: apiEnabled)
