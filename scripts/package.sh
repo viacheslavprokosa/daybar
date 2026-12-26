@@ -1,7 +1,8 @@
 #!/bin/bash
 set -euo pipefail
 cd "$(dirname "$0")/.."
-test "$(uname -m)" = arm64
+test "$(uname -s)" = Darwin
+# Intel and Apple Silicon macOS SDKs can both target arm64. Only ship the verified arm64 binary.
 version="$(cat VERSION)"
 swift build -c release --arch arm64
 bin="$(swift build -c release --arch arm64 --show-bin-path)/Daybar"

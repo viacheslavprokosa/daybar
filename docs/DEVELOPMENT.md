@@ -14,7 +14,7 @@ open release/Daybar-macos-arm64.dmg
 
 ## Релізи
 
-GitHub Actions `Daybar Native` збирає та тестує на macos-26 ARM64. Для тестового релізу змініть VERSION, створіть гілку `release/native-vX.Y.Z` та push, або вручну запустіть workflow з publish_preview. Release створюється тільки після успішних тестів і перевірки DMG. Не перезаписуйте випущені теги.
+GitHub Actions `Daybar Native` зазвичай тестує на macos-15 ARM64. Якщо Apple Silicon runner недоступний, preview можна зібрати на macos-15-intel: тести виконуються на x86_64, але скрипт компілює та перевіряє ARM64 DMG. Поточні push-запуски гілок native release тимчасово використовують цей резервний runner; перевірка ARM64-виконання залишається окремою вимогою перед стабільним релізом. У ручному запуску можна вибрати runner. Для тестового релізу змініть VERSION, створіть гілку `release/native-vX.Y.Z` та push, або вручну запустіть workflow з publish_preview. Release створюється тільки після успішних тестів і перевірки DMG. Не перезаписуйте випущені теги.
 
 Публічне розповсюдження без системних попереджень потребує Developer ID та notarization. Перші збірки — ad-hoc preview. Зберігайте реальні підписні credentials у CI secrets, не в Git.
 
