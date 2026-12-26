@@ -1,0 +1,52 @@
+{
+  "name": "daybar",
+  "version": "0.1.0",
+  "private": true,
+  "description": "A menu bar calendar and acknowledgement-first reminder for macOS.",
+  "main": "dist/src/main/index.js",
+  "scripts": {
+    "build": "tsc -p tsconfig.json && node scripts/copy-assets.cjs && esbuild src/renderer/app.ts src/renderer/reminder.ts --bundle --platform=browser --format=iife --outdir=dist/src/renderer",
+    "dev": "npm run build && electron .",
+    "test": "npm run build && node --test dist/tests/*.test.js",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "package:arm64": "npm run build && electron-builder --mac --arm64 --dir",
+    "dist:arm64": "npm run build && electron-builder --mac dmg --arm64"
+  },
+  "engines": {
+    "node": ">=24"
+  },
+  "devDependencies": {
+    "@types/node": "^24.0.0",
+    "electron": "45.8.2",
+    "electron-builder": "^26.0.0",
+    "esbuild": "^0.28.2",
+    "typescript": "^6.0.0"
+  },
+  "build": {
+    "appId": "com.daybar.planner",
+    "productName": "Daybar",
+    "directories": {
+      "output": "release"
+    },
+    "files": [
+      "dist/**/*",
+      "package.json"
+    ],
+    "mac": {
+      "category": "public.app-category.productivity",
+      "target": [
+        {
+          "target": "dmg",
+          "arch": [
+            "arm64"
+          ]
+        }
+      ],
+      "extendInfo": {
+        "LSUIElement": true
+      },
+      "hardenedRuntime": true,
+      "icon": "assets/icon.png"
+    }
+  }
+}

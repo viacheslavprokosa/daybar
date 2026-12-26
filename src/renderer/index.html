@@ -1,0 +1,82 @@
+<!doctype html>
+<html lang="uk"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'">
+<title>Daybar</title><link rel="stylesheet" href="styles.css">
+</head><body>
+<div class="app">
+  <aside class="sidebar">
+    <div class="brand"><div class="brand-icon">◷</div><div>Daybar</div></div>
+    <div class="sidebar-heading">Планувальник</div>
+    <button class="nav selected" id="nav-calendar"><span class="nav-symbol">▦</span> Календар</button>
+    <button class="nav" id="nav-reminders"><span class="nav-symbol">◉</span> Нагадування <span class="count" id="reminder-count">0</span></button>
+    <div class="sidebar-heading space-top">Інтеграції</div>
+    <button class="nav" id="nav-settings"><span class="nav-symbol">⚙</span> Налаштування</button>
+    <div class="sidebar-bottom">
+      <div class="connection"><span class="dot" id="connection-dot"></span><span id="connection-text">Локальний календар</span></div>
+      <p id="last-sync">Події зберігаються на Mac.</p>
+      <button class="small secondary" id="quick-sync" disabled>Синхронізувати</button>
+    </div>
+  </aside>
+  <main class="workspace">
+    <section id="calendar-view" class="screen">
+      <header class="topbar"><div><div class="eyebrow" id="today-label"></div><h1 id="day-title"></h1></div><div class="topbar-actions"><div class="nav-date"><button aria-label="Попередній день" id="previous-day">‹</button><button id="today-btn">Сьогодні</button><button aria-label="Наступний день" id="next-day">›</button></div><input type="date" id="date-picker" aria-label="Обрати дату"><button class="primary" id="new-event">+ Подія</button></div></header>
+      <div id="week-strip" class="week-strip" aria-label="Дні тижня"></div>
+      <div class="calendar-layout">
+        <section class="calendar-pane">
+          <div class="calendar-summary"><span id="calendar-count"></span><span id="calendar-zone"></span></div>
+          <div id="all-day" class="all-day"></div>
+          <div id="schedule-scroll" class="schedule-scroll" tabindex="0" aria-label="Погодинний розклад">
+            <div class="hour-grid" id="hour-grid"></div>
+          </div>
+        </section>
+        <aside class="detail-pane" id="detail-pane"></aside>
+      </div>
+    </section>
+    <section id="reminders-view" class="screen hidden">
+      <header class="topbar"><div><div class="eyebrow">Потребують уваги</div><h1>Нагадування</h1></div></header>
+      <div class="content-scroll"><div class="section-intro">Підтвердьте події, щоб зупинити повторні сигнали.</div><div id="reminders-list"></div></div>
+    </section>
+    <section id="settings-view" class="screen hidden">
+      <header class="topbar"><div><div class="eyebrow">Daybar</div><h1>Налаштування</h1></div><button class="primary" id="save-settings">Зберегти</button></header>
+      <div class="settings-scroll content-scroll">
+        <section class="settings-group"><div class="settings-heading"><h2>Google Calendar</h2><span class="pill" id="google-status">Не підключено</span></div>
+          <p>Підключіть основний календар через OAuth 2.0. Імпортовані події зберігаються локально; їхні поля доступні лише для читання, примітки — для редагування.</p>
+          <label for="client-id">OAuth Client ID (Desktop app)</label><input id="client-id" type="text" placeholder="…apps.googleusercontent.com" autocomplete="off">
+          <label for="client-secret">Client secret (якщо наданий Google)</label><input id="client-secret" type="password" placeholder="Не вводьте повторно, якщо вже збережено" autocomplete="new-password">
+          <div class="button-row"><button class="primary" id="connect-google">Підключити Google</button><button id="sync-google" class="secondary" disabled>Імпортувати зараз</button><button id="disconnect-google" class="secondary" disabled>Відключити</button></div>
+          <div class="muted" id="google-sync-status"></div>
+        </section>
+        <section class="settings-group"><div class="settings-heading"><h2>Нагадування</h2></div>
+          <label class="toggle-row"><div><strong>Вікно нагадування</strong><small>Показувати поверх інших вікон при спрацюванні</small></div><input type="checkbox" class="switch" id="popup-enabled"></label>
+          <label class="toggle-row"><div><strong>Повторювати кожні</strong><small>До натискання «Побачив»</small></div><div class="inline"><input id="repeat-minutes" type="number" min="1" max="60" value="3"><span>хв</span></div></label>
+          <label class="toggle-row"><div><strong>Запускати при вході</strong><small>Daybar залишатиметься в menu bar</small></div><input type="checkbox" class="switch" id="launch-at-login"></label>
+        </section>
+        <section class="settings-group"><div class="settings-heading"><h2>Вихідні вебхуки</h2><span class="pill" id="webhook-status">Вимкнено</span></div>
+          <p>При створенні, оновленні, спрацюванні та підтвердженні події надсилається підписаний JSON. Дані можуть містити назви, описи й примітки подій.</p>
+          <label for="webhook-url">HTTPS URL</label><input id="webhook-url" type="url" placeholder="https://example.com/daybar/webhook">
+          <label for="webhook-secret">HMAC secret (від 16 символів)</label><input id="webhook-secret" type="password" placeholder="Не вводьте повторно, якщо вже збережено" autocomplete="new-password">
+          <small class="muted">Порожній URL вимикає доставку. Зміна адреси або ключа скасовує стару чергу.</small>
+        </section>
+        <section class="settings-group"><div class="settings-heading"><h2>Локальний read API</h2></div>
+          <label class="toggle-row"><div><strong>Дозволити читання подій</strong><small>Лише loopback, із Bearer-токеном</small></div><input type="checkbox" class="switch" id="api-enabled"></label>
+          <code id="api-status">Вимкнено</code>
+          <div class="button-row"><button class="secondary" id="copy-api-token">Копіювати токен</button><button class="secondary" id="rotate-api-token">Змінити токен</button></div>
+          <p class="muted">Зовнішній GPT Action потребує окремого захищеного HTTPS-сервісу; localhost з інтернету недоступний.</p>
+        </section>
+      </div>
+    </section>
+  </main>
+</div>
+<div id="toast" role="status" aria-live="polite" class="toast hidden"></div>
+<dialog id="event-dialog"><form id="event-form" method="dialog">
+  <header class="dialog-header"><h2 id="event-dialog-title">Нова подія</h2><button type="button" class="icon-close" id="close-dialog" aria-label="Закрити">×</button></header>
+  <label for="event-title">Назва</label><input id="event-title" maxlength="500" required placeholder="Назва події">
+  <div class="form-grid"><div><label for="event-start">Початок</label><input type="datetime-local" id="event-start" required></div><div><label for="event-end">Кінець</label><input type="datetime-local" id="event-end" required></div></div>
+  <label class="check-row"><input type="checkbox" id="event-all-day"> Увесь день (без сигналу)</label>
+  <label for="event-description">Опис</label><textarea id="event-description" rows="2"></textarea>
+  <label for="event-notes">Примітки</label><textarea id="event-notes" rows="3"></textarea>
+  <footer class="dialog-footer"><button type="button" class="secondary" id="cancel-dialog">Скасувати</button><button class="primary" type="submit">Зберегти подію</button></footer>
+</form></dialog>
+<script src="app.js"></script>
+</body></html>
