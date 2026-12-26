@@ -5,6 +5,7 @@ on:
       - main
       - 'release/native-v*'
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
   workflow_dispatch:
     inputs:
       publish_preview:
@@ -19,6 +20,8 @@ concurrency:
   cancel-in-progress: true
 jobs:
   build:
+    # Draft native release PRs already build on push; validate the merge when ready for review.
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft || github.event.pull_request.head.repo.full_name != github.repository || !startsWith(github.head_ref, 'release/native-v')
     runs-on: macos-15
     timeout-minutes: 25
     steps:
@@ -27,6 +30,7 @@ jobs:
         run: |
           test "$(uname -m)" = arm64
           swift --version
+          xcodebuild -version
       - name: Run unit and integration tests
         run: swift test
       - name: Build and verify native DMG
