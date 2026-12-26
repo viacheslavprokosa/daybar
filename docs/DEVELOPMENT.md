@@ -1,55 +1,30 @@
-# Daybar — розробка та релізи
+# Розробка Daybar Native
 
-Цей документ тільки для розробників та AI coding agents. Для користування готовим застосунком не потрібно встановлювати Git, Node.js, npm або запускати команди.
+SwiftPM-проєкт: macOS 13+, SwiftUI/AppKit, SQLite3, Keychain, UserNotifications, Network, CryptoKit. Жодного Electron, WebView, Node або JS-рантайму.
 
-## Локальна розробка (macOS Apple Silicon)
-
-Потрібні Node.js 24+ і npm, Git та Xcode Command Line Tools.
+Для розробника: Apple Silicon Mac з Xcode / Command Line Tools.
 
 ```bash
-git clone https://github.com/viacheslavprokosa/daybar.git
-cd daybar
-npm ci
-npm test
-npm run dev
+swift test
+bash scripts/package.sh
+open release/Daybar-macos-arm64.dmg
 ```
 
-Перевірка типізації:
+Скрипт створює arm64 executable, .app, іконку, ad-hoc signature і DMG зі стандартним перетягуванням у Applications. Перевіряє архітектуру, підпис і вміст змонтованого образу.
 
-```bash
-npm run typecheck
-```
+## Релізи
 
-## Створення інсталятора
+GitHub Actions `Daybar Native` збирає та тестує на macos-26 ARM64. Для тестового релізу змініть VERSION, створіть гілку `release/native-vX.Y.Z` та push, або вручну запустіть workflow з publish_preview. Release створюється тільки після успішних тестів і перевірки DMG. Не перезаписуйте випущені теги.
 
-```bash
-npm run dist:arm64 -- --publish never
-```
+Публічне розповсюдження без системних попереджень потребує Developer ID та notarization. Перші збірки — ad-hoc preview. Зберігайте реальні підписні credentials у CI secrets, не в Git.
 
-Для особистого тестового білда без Developer ID можна явно використати ad-hoc code signing:
+## Перевірка на справжньому Mac
 
-```bash
-npm run dist:arm64 -- --config.mac.identity=- --publish never
-```
+1. Встановіть DMG, відкрийте Daybar, перевірте menu bar і приховану роботу після закриття.
+2. Створіть подію через 1–3 хв, примітку, перезапустіть — дані залишилися.
+3. Дозвольте сповіщення. Перевірте звук, повтори, кнопку «Побачив» у нативній нотифікації та панелі. Перезапустіть після ack — повторів немає.
+4. Перевірте sleep/wake, декілька паралельних подій, all-day без сигналу, світлу й темну тему.
+5. Перевірте вебхуки (HMAC, ретраї, перезапуск), curl API з правильним і неправильним токеном, rotation.
+6. Перевірте login item та Keychain. Стабільний Developer ID потрібен для повноцінної дистрибуції.
 
-Результат — `release/*.dmg`. Архітектура — ARM64. Готовий застосунок містить власне середовище виконання і не залежить від установленого Node.js. Інтерфейс наразі реалізований Electron (HTML/CSS/TypeScript), а не SwiftUI/AppKit.
-
-## GitHub Actions
-
-- Зміни у main та pull requests тестуються на macOS і Linux.
-- Ручний запуск workflow Daybar CI створює DMG та SHA-256 у GitHub Actions artifacts.
-- Для публікації тестового інсталятора створіть гілку `release/vX.Y.Z` (версія має збігатися з package.json) та push. Workflow після тестів збере DMG, перевірить arm64, code signature і вміст дискового образу, а потім опублікує **pre-release** з DMG та SHA-256. Наявний тег/реліз не перезаписується. Альтернативно можна вручну запустити workflow з параметром publish_preview.
-- Звичайний push у main не публікує новий реліз.
-- Майбутні версії повинні мати новий номер версії, щоб користувач міг відстежувати оновлення.
-
-## Підписання для публічного розповсюдження
-
-Перші збірки для перевірки позначаються як pre-release: ad-hoc signature, без Apple notarization. Це не є підписом Developer ID. macOS може показати попередження або не дозволити запуск; функції Keychain, login item та системні нотифікації можуть потребувати стабільного Developer ID підпису. Не вимикайте Gatekeeper.
-
-Для повноцінної дистрибуції потрібні Developer ID Application certificate і Apple notarization. Додайте підписання до CI через захищені GitHub Actions secrets, не в репозиторій. Перевірте встановлення і сповіщення на реальному Mac за [TESTING.md](TESTING.md).
-
-## Архітектура
-
-[ARCHITECTURE.md](ARCHITECTURE.md) · [INTEGRATIONS.md](INTEGRATIONS.md) · [ROADMAP.md](ROADMAP.md) · [AGENTS.md](../AGENTS.md)
-
-Не комітьте дані календаря, токени, приватні ключі або OAuth credentials.
+Тести SwiftPM не замінюють ручну перевірку дозволів macOS або фактичну поведінку Notification Center. Не вимикайте Gatekeeper.

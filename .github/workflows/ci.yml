@@ -1,9 +1,9 @@
-name: Daybar CI
+name: Daybar Native
 on:
   push:
     branches:
       - main
-      - 'release/v*'
+      - 'release/native-v*'
   pull_request:
   workflow_dispatch:
     inputs:
@@ -14,72 +14,33 @@ on:
         default: false
 permissions:
   contents: read
+concurrency:
+  group: daybar-native-${{ github.ref }}
+  cancel-in-progress: true
 jobs:
-  checks:
-    strategy:
-      matrix:
-        os: [ubuntu-latest, macos-15]
-    runs-on: ${{ matrix.os }}
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: '24'
-          cache: npm
-      - run: npm ci
-        env:
-          ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
-      - run: npm run typecheck
-      - run: npm test
-  package-arm64:
-    if: github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && startsWith(github.ref, 'refs/heads/release/v'))
-    needs: checks
-    runs-on: macos-15
+  build:
+    runs-on: macos-26
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: '24'
-          cache: npm
-      - run: test "$(uname -m)" = arm64
-      - run: npm ci
-      - name: Build ARM64 DMG with explicit ad-hoc signing
-        run: npm run dist:arm64 -- --config.mac.identity=- --publish never
-        env:
-          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
-      - name: Verify the application and installer
-        shell: bash
+      - name: Confirm Apple Silicon and Swift
         run: |
-          set -euo pipefail
-          app="release/mac-arm64/Daybar.app"
-          test -d "$app"
-          test "$(lipo -archs "$app/Contents/MacOS/Daybar")" = arm64
-          codesign --verify --deep --strict --verbose=2 "$app"
-          test -f "$app/Contents/Resources/app.asar"
-          /usr/libexec/PlistBuddy -c 'Print :LSUIElement' "$app/Contents/Info.plist" | grep -q true
-          set -- release/*.dmg
-          test "$#" -eq 1
-          test -f "$1"
-          mkdir -p installer
-          cp "$1" installer/Daybar-macos-arm64.dmg
-          hdiutil verify installer/Daybar-macos-arm64.dmg
-          mount_dir="$(mktemp -d)"
-          trap 'hdiutil detach "$mount_dir" >/dev/null 2>&1 || true; rmdir "$mount_dir" || true' EXIT
-          hdiutil attach -nobrowse -readonly -mountpoint "$mount_dir" installer/Daybar-macos-arm64.dmg
-          test -d "$mount_dir/Daybar.app"
-          test -L "$mount_dir/Applications"
-          test "$(lipo -archs "$mount_dir/Daybar.app/Contents/MacOS/Daybar")" = arm64
-          codesign --verify --deep --strict "$mount_dir/Daybar.app"
-          (cd installer && shasum -a 256 Daybar-macos-arm64.dmg > Daybar-macos-arm64.sha256)
+          test "$(uname -m)" = arm64
+          swift --version
+      - name: Run unit and integration tests
+        run: swift test
+      - name: Build and verify native DMG
+        run: bash scripts/package.sh
       - uses: actions/upload-artifact@v4
         with:
-          name: Daybar-macos-arm64
-          path: installer/*
+          name: Daybar-native-macos-arm64
+          path: |
+            release/Daybar-macos-arm64.dmg
+            release/Daybar-macos-arm64.sha256
           if-no-files-found: error
   publish-preview:
-    if: (github.event_name == 'push' && startsWith(github.ref, 'refs/heads/release/v')) || (github.event_name == 'workflow_dispatch' && inputs.publish_preview)
-    needs: package-arm64
+    if: (github.event_name == 'push' && startsWith(github.ref, 'refs/heads/release/native-v')) || (github.event_name == 'workflow_dispatch' && inputs.publish_preview)
+    needs: build
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -87,24 +48,26 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
-          name: Daybar-macos-arm64
+          name: Daybar-native-macos-arm64
           path: installer
-      - name: Publish new preview release
+      - name: Publish new native preview release
         env:
           GH_TOKEN: ${{ github.token }}
-        shell: bash
         run: |
           set -euo pipefail
-          version="$(node -p 'require("./package.json").version')"
+          version="$(cat VERSION)"
           tag="v$version"
           if [[ "$GITHUB_REF" == refs/heads/release/* ]]; then
-            test "$GITHUB_REF" = "refs/heads/release/$tag"
+            test "$GITHUB_REF" = "refs/heads/release/native-$tag"
           fi
           if gh release view "$tag" >/dev/null 2>&1; then
-            echo "Release $tag already exists; choose a new version."
+            echo "Release already exists; choose a new version."
             exit 1
           fi
           (cd installer && sha256sum -c Daybar-macos-arm64.sha256)
           gh release create "$tag" installer/Daybar-macos-arm64.dmg installer/Daybar-macos-arm64.sha256 \
-            --target "$GITHUB_SHA" --title "Daybar $version — macOS ARM64 Preview" \
-            --prerelease --notes "Test build for Apple Silicon Macs. Download the DMG, drag Daybar to Applications, then launch it. Ad-hoc signed; not notarized by Apple. Native notification behavior must be verified on a real Mac."
+            --target "$GITHUB_SHA" --title "Daybar $version — Native macOS" --prerelease \
+            --notes "Native SwiftUI/AppKit application for Apple Silicon. Internal offline calendar. Download DMG, drag Daybar to Applications, then launch it. Ad-hoc signed; Apple notarization not configured. Preview: verify native notifications on your own Mac."
+          if gh release view v0.1.0 >/dev/null 2>&1; then
+            gh release edit v0.1.0 --title "Daybar 0.1.0 — Electron legacy (superseded)" --notes "Legacy Electron preview. Superseded by Daybar 0.2.0 and later native SwiftUI/AppKit builds."
+          fi

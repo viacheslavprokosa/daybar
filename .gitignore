@@ -1,9 +1,8 @@
-node_modules/
-dist/
+.build/
 release/
 .DS_Store
-.env
 *.sqlite
-*.sqlite-shm
 *.sqlite-wal
+*.sqlite-shm
 client_secret*.json
+.env
