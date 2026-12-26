@@ -1,55 +1,41 @@
-# Daybar — розробка та релізи
+# Розробка Daybar
 
-Цей документ тільки для розробників та AI coding agents. Для користування готовим застосунком не потрібно встановлювати Git, Node.js, npm або запускати команди.
-
-## Локальна розробка (macOS Apple Silicon)
-
-Потрібні Node.js 24+ і npm, Git та Xcode Command Line Tools.
+Нативний SwiftPM-проєкт: macOS 13+, SwiftUI/AppKit, SQLite3, Keychain, UserNotifications, Network, CryptoKit. Для розробника потрібен macOS із Xcode / Command Line Tools.
 
 ```bash
-git clone https://github.com/viacheslavprokosa/daybar.git
-cd daybar
-npm ci
-npm test
-npm run dev
+swift test -Xswiftc -warnings-as-errors
+bash scripts/package.sh
+open release/Daybar-macos-arm64.dmg
 ```
 
-Перевірка типізації:
+Скрипт компілює ARM64, створює .app, іконку, ad-hoc підпис і DMG. Перевіряє Mach-O архітектуру, підпис, змонтований образ і SHA-256. Результати `release/` та `.build/` не комітяться.
 
-```bash
-npm run typecheck
-```
+## Гілки та CI
 
-## Створення інсталятора
+- `main` — актуальний нативний код, робочі зміни через фокусні гілки і Pull Request.
+- Workflow `Daybar CI` перевіряє PR, main і native release-гілки. Використовує фіксовані версії офіційних Actions на Node 24, обмежені права, таймаути, скасування застарілих запусків.
+- За замовчуванням CI тестує на `macos-15-intel`, оскільки ARM runners часто довго очікували. Інсталятор завжди компілюється й перевіряється як ARM64. Вручну можна вибрати `macos-15` або `macos-26` для тестів на ARM64.
+- Технічні artifacts зберігаються 7 днів; опубліковані DMG залишаються в GitHub Releases. Історію успішних релізів не видаляємо.
 
-```bash
-npm run dist:arm64 -- --publish never
-```
+## Випуск версії
 
-Для особистого тестового білда без Developer ID можна явно використати ad-hoc code signing:
+1. Переконайтеся, що main перевірений. Змініть VERSION і CFBundleVersion у Resources/Info.plist (новий номер версії — новий тег).
+2. Створіть `release/native-vX.Y.Z` з перевіреного коміту або вручну запустіть Daybar CI з main і `publish_preview`.
+3. CI виконує тести, ARM64-компіляцію, перевірку DMG і підпису, після чого публікує preview-інсталятор та SHA-256. Якщо тег релізу вже існує, CI залишає його незмінним.
+4. Перевірте на реальному M1. Не публікуйте вручну неперевірені пакети; не перезаписуйте випущені теги або assets.
 
-```bash
-npm run dist:arm64 -- --config.mac.identity=- --publish never
-```
+## Підпис і оновлення
 
-Результат — `release/*.dmg`. Архітектура — ARM64. Готовий застосунок містить власне середовище виконання і не залежить від установленого Node.js. Інтерфейс наразі реалізований Electron (HTML/CSS/TypeScript), а не SwiftUI/AppKit.
+Тестові збірки використовують ad-hoc підпис. Для стабільної дистрибуції потрібні Developer ID, notarization і незалежно підписаний канал оновлень (наприклад Sparkle EdDSA). Зберігайте ключі в CI secrets, не в Git. SHA-256 GitHub не є незалежним підписом видавця.
 
-## GitHub Actions
+З 0.2.1 Daybar вміє перевіряти GitHub Releases за запитом користувача. Перед стабільним релізом обов'язково перевірте фактичну заміну .app, перезапуск, резервну копію і доступ до локальної БД після оновлення. Не вимикайте Gatekeeper.
 
-- Зміни у main та pull requests тестуються на macOS і Linux.
-- Ручний запуск workflow Daybar CI створює DMG та SHA-256 у GitHub Actions artifacts.
-- Для публікації тестового інсталятора створіть гілку `release/vX.Y.Z` (версія має збігатися з package.json) та push. Workflow після тестів збере DMG, перевірить arm64, code signature і вміст дискового образу, а потім опублікує **pre-release** з DMG та SHA-256. Наявний тег/реліз не перезаписується. Альтернативно можна вручну запустити workflow з параметром publish_preview.
-- Звичайний push у main не публікує новий реліз.
-- Майбутні версії повинні мати новий номер версії, щоб користувач міг відстежувати оновлення.
+## Ручна перевірка
 
-## Підписання для публічного розповсюдження
+- Menu bar, закриття вікна, запуск після виходу, темна/світла тема.
+- Створення, валідація, редагування, примітки й збереження після перезапуску.
+- Сповіщення зі звуком, повтори, підтвердження, sleep/wake, події на весь день.
+- Вебхуки (HMAC/ретраї), локальний API/токен, login item та Keychain.
+- Оновлення з попереднього релізу без втрати даних.
 
-Перші збірки для перевірки позначаються як pre-release: ad-hoc signature, без Apple notarization. Це не є підписом Developer ID. macOS може показати попередження або не дозволити запуск; функції Keychain, login item та системні нотифікації можуть потребувати стабільного Developer ID підпису. Не вимикайте Gatekeeper.
-
-Для повноцінної дистрибуції потрібні Developer ID Application certificate і Apple notarization. Додайте підписання до CI через захищені GitHub Actions secrets, не в репозиторій. Перевірте встановлення і сповіщення на реальному Mac за [TESTING.md](TESTING.md).
-
-## Архітектура
-
-[ARCHITECTURE.md](ARCHITECTURE.md) · [INTEGRATIONS.md](INTEGRATIONS.md) · [ROADMAP.md](ROADMAP.md) · [AGENTS.md](../AGENTS.md)
-
-Не комітьте дані календаря, токени, приватні ключі або OAuth credentials.
+Тести SwiftPM не замінюють реальну перевірку UI, системних дозволів і запуску на Apple Silicon.

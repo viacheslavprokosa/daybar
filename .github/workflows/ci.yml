@@ -3,10 +3,19 @@ on:
   push:
     branches:
       - main
-      - 'release/v*'
+      - 'release/native-v*'
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
   workflow_dispatch:
     inputs:
+      runner:
+        description: macOS build host (both produce an ARM64 DMG)
+        type: choice
+        options:
+          - macos-15
+          - macos-15-intel
+          - macos-26
+        default: macos-15-intel
       publish_preview:
         description: Publish a new non-notarized preview release after checks
         required: false
@@ -14,97 +23,76 @@ on:
         default: false
 permissions:
   contents: read
+concurrency:
+  group: daybar-native-${{ github.ref }}
+  cancel-in-progress: true
 jobs:
-  checks:
-    strategy:
-      matrix:
-        os: [ubuntu-latest, macos-15]
-    runs-on: ${{ matrix.os }}
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: '24'
-          cache: npm
-      - run: npm ci
-        env:
-          ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
-      - run: npm run typecheck
-      - run: npm test
-  package-arm64:
-    if: github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && startsWith(github.ref, 'refs/heads/release/v'))
-    needs: checks
-    runs-on: macos-15
+  build:
+    # Draft native release PRs already build on push; validate the merge when ready for review.
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft || github.event.pull_request.head.repo.full_name != github.repository || !startsWith(github.head_ref, 'release/native-v')
+    # Intel hosts are more readily available; every installer explicitly targets arm64.
+    # Run manual ARM64-host checks before stable releases.
+    runs-on: ${{ inputs.runner || 'macos-15-intel' }}
     timeout-minutes: 25
+    outputs:
+      test_arch: ${{ steps.host.outputs.arch }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1 (Node 24)
         with:
-          node-version: '24'
-          cache: npm
-      - run: test "$(uname -m)" = arm64
-      - run: npm ci
-      - name: Build ARM64 DMG with explicit ad-hoc signing
-        run: npm run dist:arm64 -- --config.mac.identity=- --publish never
-        env:
-          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
-      - name: Verify the application and installer
-        shell: bash
+          persist-credentials: false
+      - name: Report macOS build host and SDK
+        id: host
         run: |
-          set -euo pipefail
-          app="release/mac-arm64/Daybar.app"
-          test -d "$app"
-          test "$(lipo -archs "$app/Contents/MacOS/Daybar")" = arm64
-          codesign --verify --deep --strict --verbose=2 "$app"
-          test -f "$app/Contents/Resources/app.asar"
-          /usr/libexec/PlistBuddy -c 'Print :LSUIElement' "$app/Contents/Info.plist" | grep -q true
-          set -- release/*.dmg
-          test "$#" -eq 1
-          test -f "$1"
-          mkdir -p installer
-          cp "$1" installer/Daybar-macos-arm64.dmg
-          hdiutil verify installer/Daybar-macos-arm64.dmg
-          mount_dir="$(mktemp -d)"
-          trap 'hdiutil detach "$mount_dir" >/dev/null 2>&1 || true; rmdir "$mount_dir" || true' EXIT
-          hdiutil attach -nobrowse -readonly -mountpoint "$mount_dir" installer/Daybar-macos-arm64.dmg
-          test -d "$mount_dir/Daybar.app"
-          test -L "$mount_dir/Applications"
-          test "$(lipo -archs "$mount_dir/Daybar.app/Contents/MacOS/Daybar")" = arm64
-          codesign --verify --deep --strict "$mount_dir/Daybar.app"
-          (cd installer && shasum -a 256 Daybar-macos-arm64.dmg > Daybar-macos-arm64.sha256)
-      - uses: actions/upload-artifact@v4
+          arch="$(uname -m)"
+          case "$arch" in arm64|x86_64) ;; *) exit 1 ;; esac
+          echo "arch=$arch" >> "$GITHUB_OUTPUT"
+          swift --version
+          xcodebuild -version
+          xcrun --sdk macosx --show-sdk-path
+      - name: Run unit and integration tests on host
+        timeout-minutes: 5
+        run: swift test -Xswiftc -warnings-as-errors
+      - name: Build and verify native ARM64 DMG
+        timeout-minutes: 10
+        run: bash scripts/package.sh
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2 (Node 24)
         with:
-          name: Daybar-macos-arm64
-          path: installer/*
+          name: Daybar-native-macos-arm64
+          path: |
+            release/Daybar-macos-arm64.dmg
+            release/Daybar-macos-arm64.sha256
           if-no-files-found: error
+          retention-days: 7
   publish-preview:
-    if: (github.event_name == 'push' && startsWith(github.ref, 'refs/heads/release/v')) || (github.event_name == 'workflow_dispatch' && inputs.publish_preview)
-    needs: package-arm64
+    if: (github.event_name == 'push' && startsWith(github.ref, 'refs/heads/release/native-v')) || (github.event_name == 'workflow_dispatch' && inputs.publish_preview && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/release/native-v')))
+    needs: build
     runs-on: ubuntu-latest
     permissions:
       contents: write
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1 (Node 24)
         with:
-          name: Daybar-macos-arm64
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2 (Node 24)
+        with:
+          name: Daybar-native-macos-arm64
           path: installer
-      - name: Publish new preview release
+      - name: Publish new native preview release
         env:
           GH_TOKEN: ${{ github.token }}
-        shell: bash
+          TEST_ARCH: ${{ needs.build.outputs.test_arch }}
         run: |
           set -euo pipefail
-          version="$(node -p 'require("./package.json").version')"
+          version="$(cat VERSION)"
           tag="v$version"
           if [[ "$GITHUB_REF" == refs/heads/release/* ]]; then
-            test "$GITHUB_REF" = "refs/heads/release/$tag"
+            test "$GITHUB_REF" = "refs/heads/release/native-$tag"
           fi
           if gh release view "$tag" >/dev/null 2>&1; then
-            echo "Release $tag already exists; choose a new version."
-            exit 1
+            echo "Release $tag already exists; leaving its tag and assets unchanged."
+            exit 0
           fi
           (cd installer && sha256sum -c Daybar-macos-arm64.sha256)
           gh release create "$tag" installer/Daybar-macos-arm64.dmg installer/Daybar-macos-arm64.sha256 \
-            --target "$GITHUB_SHA" --title "Daybar $version — macOS ARM64 Preview" \
-            --prerelease --notes "Test build for Apple Silicon Macs. Download the DMG, drag Daybar to Applications, then launch it. Ad-hoc signed; not notarized by Apple. Native notification behavior must be verified on a real Mac."
+            --target "$GITHUB_SHA" --title "Daybar $version — Native macOS" --prerelease \
+            --notes "Native SwiftUI/AppKit application for Apple Silicon. Internal offline calendar. Download DMG, drag Daybar to Applications, then launch it. Ad-hoc signed; Apple notarization not configured. Automated tests ran on $TEST_ARCH; installer executable verified as arm64. Preview: verify native notifications on your own Mac."
