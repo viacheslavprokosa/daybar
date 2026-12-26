@@ -41,7 +41,7 @@ private final class HTTPConnection {
                     if pieces.count == 2 { headers[pieces[0].lowercased()] = pieces[1].trimmingCharacters(in: .whitespaces) }
                 }
                 let req = HTTPRequest(method: request[0], target: request[1], headers: headers)
-                Task { [self] in send(await handler(req)) }
+                Task { [self] in self.send(await self.handler(req)) }
             } else if complete { connection.cancel() } else { read() }
         }
     }
@@ -62,7 +62,8 @@ public final class LoopbackHTTPServer {
         let target = port == 0 ? NWEndpoint.Port.any : NWEndpoint.Port(rawValue: port)!
         let parameters = NWParameters.tcp
         parameters.requiredLocalEndpoint = .hostPort(host: .ipv4(IPv4Address("127.0.0.1")!), port: target)
-        let listener = try NWListener(using: parameters, on: target)
+        // requiredLocalEndpoint already specifies both address and port; supplying `on:` again causes EINVAL.
+        let listener = try NWListener(using: parameters)
         self.listener = listener
         listener.newConnectionHandler = { [queue] connection in HTTPConnection(connection, queue: queue, handler: handler).start() }
         return try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<UInt16, Error>) in
