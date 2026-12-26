@@ -24,6 +24,18 @@ public struct PlannerEvent: Codable, Identifiable, Equatable, Sendable {
         self.startAt = startAt; self.endAt = endAt; self.allDay = allDay; self.updatedAt = updatedAt
     }
 }
+public enum EventValidationIssue: String, CaseIterable, LocalizedError, Sendable {
+    case titleRequired, titleTooLong, invalidDateRange, descriptionTooLong, notesTooLong
+    public var errorDescription: String? {
+        switch self {
+        case .titleRequired: return "Введіть назву події."
+        case .titleTooLong: return "Назва має містити не більше 500 символів."
+        case .invalidDateRange: return "Кінець має бути пізніше за початок."
+        case .descriptionTooLong: return "Опис має містити не більше 100 000 символів."
+        case .notesTooLong: return "Примітки мають містити не більше 100 000 символів."
+        }
+    }
+}
 public struct EventInput: Equatable, Sendable {
     public var title: String
     public var description: String
@@ -35,12 +47,39 @@ public struct EventInput: Equatable, Sendable {
         self.title = title; self.description = description; self.notes = notes; self.startAt = startAt; self.endAt = endAt; self.allDay = allDay
     }
     public init(event: PlannerEvent) { self.init(title: event.title, description: event.description, notes: event.notes, startAt: event.startAt, endAt: event.endAt, allDay: event.allDay) }
-    public func validated() throws -> EventInput {
+    private var normalized: EventInput {
         var result = self
         result.title = title.trimmingCharacters(in: .whitespacesAndNewlines)
         result.startAt = Date(timeIntervalSince1970: floor(startAt.timeIntervalSince1970))
         result.endAt = Date(timeIntervalSince1970: floor(endAt.timeIntervalSince1970))
-        guard !result.title.isEmpty, result.title.count <= 500, notes.count <= 100_000, description.count <= 100_000, result.endAt > result.startAt else { throw DaybarError("Введіть назву та правильний час події.") }
+        return result
+    }
+    public var validationIssues: [EventValidationIssue] {
+        let value = normalized
+        var issues: [EventValidationIssue] = []
+        if value.title.isEmpty { issues.append(.titleRequired) }
+        if value.title.count > 500 { issues.append(.titleTooLong) }
+        if !value.startAt.timeIntervalSince1970.isFinite || !value.endAt.timeIntervalSince1970.isFinite || value.endAt <= value.startAt { issues.append(.invalidDateRange) }
+        if value.description.count > 100_000 { issues.append(.descriptionTooLong) }
+        if value.notes.count > 100_000 { issues.append(.notesTooLong) }
+        return issues
+    }
+    public func validated() throws -> EventInput {
+        if let issue = validationIssues.first { throw issue }
+        return normalized
+    }
+    // The editor displays inclusive dates for all-day events; persistence uses an exclusive end.
+    public func fromEditor(calendar: Calendar = .current) -> EventInput {
+        guard allDay else { return self }
+        var result = self
+        result.startAt = calendar.startOfDay(for: startAt)
+        let lastDay = calendar.startOfDay(for: endAt)
+        result.endAt = calendar.date(byAdding: .day, value: 1, to: lastDay) ?? lastDay
+        return result
+    }
+    public static func forEditor(event: PlannerEvent, calendar: Calendar = .current) -> EventInput {
+        var result = EventInput(event: event)
+        if result.allDay { result.endAt = calendar.date(byAdding: .day, value: -1, to: event.endAt) ?? event.startAt }
         return result
     }
 }

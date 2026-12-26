@@ -48,13 +48,24 @@ final class DaybarDelegate: NSObject, NSApplicationDelegate {
         let menu = NSMenu()
         let planner = NSMenuItem(title: "Відкрити Daybar", action: #selector(showPlanner), keyEquivalent: "")
         planner.target = self; menu.addItem(planner)
-        let reminders = NSMenuItem(title: count > 0 ? "Нагадування (\(count))" : "Нагадування", action: #selector(showReminder), keyEquivalent: "")
-        reminders.target = self; reminders.isEnabled = count > 0; menu.addItem(reminders)
+        let reminders = NSMenuItem(title: count > 0 ? "Нагадування (\(count))" : "Нагадування", action: #selector(openReminders), keyEquivalent: "")
+        reminders.target = self; menu.addItem(reminders)
+        let update = NSMenuItem(title: "Перевірити оновлення…", action: #selector(openUpdates), keyEquivalent: "")
+        update.target = self; menu.addItem(update)
         menu.addItem(.separator())
         let quit = NSMenuItem(title: "Вийти з Daybar", action: #selector(quitApp), keyEquivalent: "q")
         quit.target = self; menu.addItem(quit)
         statusItem?.menu = menu
         if count == 0 { reminderWindow?.orderOut(nil) }
+    }
+    @objc private func openReminders() {
+        model?.page = .reminders
+        showPlanner()
+    }
+    @objc private func openUpdates() {
+        model?.page = .settings
+        showPlanner()
+        if let model { Task { await model.updates.check() } }
     }
     @objc private func quitApp() { NSApp.terminate(nil) }
     @objc private func showPlanner() {
@@ -77,7 +88,7 @@ final class DaybarDelegate: NSObject, NSApplicationDelegate {
             let panel = NSPanel(contentRect: NSRect(x:0,y:0,width:460,height:440),styleMask:[.titled,.closable,.resizable,.utilityWindow],backing:.buffered,defer:false)
             panel.title = "Daybar — нагадування"; panel.isFloatingPanel = true; panel.hidesOnDeactivate = false
             panel.isReleasedWhenClosed = false; panel.level = .floating
-            panel.contentViewController = NSHostingController(rootView: ReminderPanel(model:model, openCalendar:{ [weak self] in self?.showPlanner() }))
+            panel.contentViewController = NSHostingController(rootView: ReminderPanel(model:model, openCalendar:{ [weak self] in self?.model?.page = .calendar; self?.showPlanner() }))
             panel.center(); reminderWindow = panel
         }
         NSApp.activate(ignoringOtherApps: true); reminderWindow?.makeKeyAndOrderFront(nil)

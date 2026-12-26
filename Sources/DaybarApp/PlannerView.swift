@@ -2,12 +2,6 @@ import AppKit
 import DaybarCore
 import SwiftUI
 
-private enum Page: String, CaseIterable {
-    case calendar = "Календар", reminders = "Нагадування", settings = "Налаштування"
-    var icon: String {
-        switch self { case .calendar: return "calendar"; case .reminders: return "bell"; case .settings: return "gearshape" }
-    }
-}
 private struct EditorContext: Identifiable {
     let id = UUID()
     let event: PlannerEvent?
@@ -30,7 +24,6 @@ private func statusColor(_ event: PlannerEvent) -> Color {
 @MainActor
 struct PlannerView: View {
     @ObservedObject var model: PlannerModel
-    @State private var page: Page = .calendar
     @State private var editor: EditorContext?
 
     var body: some View {
@@ -38,9 +31,9 @@ struct PlannerView: View {
             sidebar
             Divider()
             Group {
-                switch page {
+                switch model.page {
                 case .calendar: calendar
-                case .reminders: ReminderList(model: model, openEvent: { event in model.select(event); page = .calendar })
+                case .reminders: ReminderList(model: model, openEvent: { event in model.select(event); model.page = .calendar })
                     .padding(24)
                 case .settings: SettingsPage(model: model).padding(24)
                 }
@@ -61,9 +54,9 @@ struct PlannerView: View {
                 Text("Daybar").font(.system(size: 23, weight: .bold))
             }
             .padding(.horizontal, 12).padding(.bottom, 22)
-            ForEach(Page.allCases, id: \.self) { item in
+            ForEach(PlannerPage.allCases, id: \.self) { item in
                 Button {
-                    page = item
+                    model.page = item
                     if item == .settings { model.notificationManager?.refreshPermission() }
                 } label: {
                     HStack(spacing: 10) {
@@ -76,8 +69,8 @@ struct PlannerView: View {
                         }
                     }
                     .padding(.vertical, 10).padding(.horizontal, 11)
-                    .foregroundColor(page == item ? .accentColor : .primary)
-                    .background(page == item ? Color.accentColor.opacity(0.12) : .clear, in: RoundedRectangle(cornerRadius: 9))
+                    .foregroundColor(model.page == item ? .accentColor : .primary)
+                    .background(model.page == item ? Color.accentColor.opacity(0.12) : .clear, in: RoundedRectangle(cornerRadius: 9))
                     .contentShape(Rectangle())
                 }.buttonStyle(.plain)
             }
@@ -179,10 +172,10 @@ struct PlannerView: View {
         }.padding(.horizontal, 14).padding(.vertical, 8)
     }
     private func openEditor(_ event: PlannerEvent?) {
-        if let event { editor = EditorContext(event: event, input: EventInput(event: event)); return }
+        if let event { editor = EditorContext(event: event, input: EventInput.forEditor(event: event)); return }
         let calendar = Calendar.current
         let start = calendar.isDateInToday(model.day)
-            ? calendar.nextDate(after: Date(), matching: DateComponents(minute: 0), matchingPolicy: .nextTime) ?? Date()
+            ? Date(timeIntervalSince1970: (floor(Date().timeIntervalSince1970 / 300) + 1) * 300)
             : calendar.date(bySettingHour: 9, minute: 0, second: 0, of: model.day) ?? model.day
         editor = EditorContext(event: nil, input: EventInput(startAt: start, endAt: start.addingTimeInterval(3600)))
     }
@@ -305,6 +298,12 @@ private struct EventDetail: View {
                     .padding(6).background(statusColor(event).opacity(0.12),in:Capsule())
                 Text(event.title).font(.title2.bold())
                 Label(eventTime(event), systemImage: "clock").foregroundColor(.secondary)
+                Text(event.startAt.formatted(.dateTime.day().month().year()) + " — " + (event.allDay ? event.endAt.addingTimeInterval(-1) : event.endAt).formatted(.dateTime.day().month().year()))
+                    .font(.caption).foregroundColor(.secondary)
+                if event.status == .pending && !event.allDay && event.startAt < Date().addingTimeInterval(-86_400) {
+                    Label("Минуло понад 24 години. Нагадування не спрацює.", systemImage: "exclamationmark.triangle")
+                        .font(.caption).foregroundColor(.orange)
+                }
                 if !event.description.isEmpty { Text(event.description).textSelection(.enabled) }
                 Divider()
                 Text("Примітки").font(.headline)
@@ -333,36 +332,62 @@ private struct EventDetail: View {
 private struct EventEditor: View {
     @ObservedObject var model: PlannerModel
     let context: EditorContext
-    @State var input: EventInput
+    @State private var input: EventInput
+    @State private var attempted = false
+    @State private var saveError: String?
     @Environment(\.dismiss) private var dismiss
     init(model: PlannerModel, context: EditorContext) { self.model = model; self.context = context; _input = State(initialValue:context.input) }
+    private var draft: EventInput { input.fromEditor() }
+    private var issues: [EventValidationIssue] { draft.validationIssues }
+    private func messages(_ fields: [EventValidationIssue]) -> some View {
+        ForEach(issues.filter { fields.contains($0) }, id: \.rawValue) { issue in
+            if issue != .titleRequired || attempted {
+                Label(issue.localizedDescription, systemImage: "exclamationmark.circle")
+                    .font(.caption).foregroundColor(.red).fixedSize(horizontal: false, vertical: true)
+                    .accessibilityLabel("Помилка: " + issue.localizedDescription)
+            }
+        }
+    }
     var body: some View {
-        VStack(alignment: .leading,spacing: 15) {
+        VStack(alignment: .leading,spacing: 12) {
             Text(context.event == nil ? "Нова подія" : "Редагувати подію").font(.title2.bold())
             Form {
-                TextField("Назва",text:$input.title)
+                TextField("Назва *",text:$input.title)
+                if !attempted && issues.contains(.titleRequired) {
+                    Text("Обов'язкове поле").font(.caption).foregroundColor(.secondary)
+                }
+                messages([.titleRequired, .titleTooLong])
                 DatePicker("Початок",selection:$input.startAt,displayedComponents:input.allDay ? [.date] : [.date,.hourAndMinute])
-                DatePicker("Кінець",selection:$input.endAt,displayedComponents:input.allDay ? [.date] : [.date,.hourAndMinute])
+                DatePicker(input.allDay ? "Останній день" : "Кінець",selection:$input.endAt,displayedComponents:input.allDay ? [.date] : [.date,.hourAndMinute])
+                messages([.invalidDateRange])
                 Toggle("Увесь день (без нагадування)",isOn:$input.allDay)
+            }
+            if !input.allDay && draft.startAt < Date() {
+                Label(draft.startAt < Date().addingTimeInterval(-86_400) ? "Подія старша за 24 години — нагадування не спрацює." : "Час початку вже минув. Нагадування може спрацювати одразу.", systemImage: "clock.badge.exclamationmark")
+                    .font(.caption).foregroundColor(.orange).fixedSize(horizontal: false, vertical: true)
             }
             Text("Опис").font(.headline)
             TextEditor(text:$input.description).frame(height:72).overlay { RoundedRectangle(cornerRadius:5).stroke(Color.secondary.opacity(0.3)) }
+            messages([.descriptionTooLong])
             Text("Примітки").font(.headline)
-            TextEditor(text:$input.notes).frame(height:110).overlay { RoundedRectangle(cornerRadius:5).stroke(Color.secondary.opacity(0.3)) }
+            TextEditor(text:$input.notes).frame(height:90).overlay { RoundedRectangle(cornerRadius:5).stroke(Color.secondary.opacity(0.3)) }
+            messages([.notesTooLong])
+            if let saveError {
+                Label(saveError, systemImage: "exclamationmark.triangle").font(.callout).foregroundColor(.red)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
             HStack {
                 Spacer()
                 Button("Скасувати") { dismiss() }.keyboardShortcut(.cancelAction)
                 Button("Зберегти") {
-                    var value = input
-                    if value.allDay {
-                        value.startAt = Calendar.current.startOfDay(for:value.startAt)
-                        value.endAt = Calendar.current.startOfDay(for:value.endAt)
-                        if value.endAt <= value.startAt { value.endAt = Calendar.current.date(byAdding:.day,value:1,to:value.startAt)! }
-                    }
-                    if model.save(value,id:context.event?.id) { dismiss() }
+                    attempted = true; saveError = nil
+                    guard issues.isEmpty else { return }
+                    do { try model.save(draft,id:context.event?.id); dismiss() }
+                    catch { saveError = error.localizedDescription }
                 }.keyboardShortcut(.defaultAction).buttonStyle(.borderedProminent)
             }
         }.padding(24).frame(width:520)
+         .onChange(of: input) { _ in saveError = nil }
     }
 }
 @MainActor
@@ -441,6 +466,9 @@ private struct SettingsPage: View {
                 }.buttonStyle(.borderedProminent).disabled(busy)
             }
             Form {
+                Section("Про Daybar") {
+                    UpdateSection(updater: model.updates)
+                }
                 Section("Календар") {
                     Label("Локальний календар Daybar", systemImage:"internaldrive")
                     Text("Без хмарної синхронізації. Дані доступні офлайн.").foregroundColor(.secondary)
@@ -452,7 +480,18 @@ private struct SettingsPage: View {
                     HStack {
                         Text("Системні сповіщення"); Spacer(); Text(model.notificationStatus).foregroundColor(.secondary)
                     }
-                    Button("Запросити дозвіл") { model.notificationManager?.requestPermission() }
+                    HStack {
+                        Button("Запросити дозвіл") { model.notificationManager?.requestPermission() }
+                        Button("Тестове сповіщення") {
+                            Task {
+                                do {
+                                    guard let manager = model.notificationManager else { throw DaybarError("Менеджер сповіщень недоступний.") }
+                                    try await manager.testNotification()
+                                    feedback = "Тестове сповіщення надіслано. Якщо його не видно, перевірте налаштування сповіщень та Focus."
+                                } catch { feedback = error.localizedDescription }
+                            }
+                        }
+                    }
                 }
                 Section("Вихідні вебхуки") {
                     TextField("HTTPS URL",text:$webhookURL)

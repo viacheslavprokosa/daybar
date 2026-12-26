@@ -4,8 +4,17 @@ import DaybarCore
 import Foundation
 import ServiceManagement
 
+enum PlannerPage: String, CaseIterable {
+    case calendar = "Календар", reminders = "Нагадування", settings = "Налаштування"
+    var icon: String {
+        switch self { case .calendar: return "calendar"; case .reminders: return "bell"; case .settings: return "gearshape" }
+    }
+}
+
 @MainActor
 final class PlannerModel: ObservableObject {
+    @Published var page: PlannerPage = .calendar
+    let updates = UpdateManager()
     @Published var day = Calendar.current.startOfDay(for: Date())
     @Published var events: [PlannerEvent] = []
     @Published var outstanding: [PlannerEvent] = []
@@ -55,14 +64,11 @@ final class PlannerModel: ObservableObject {
     }
     func stepDay(_ value: Int) { if let next = Calendar.current.date(byAdding: .day, value: value, to: day) { selectDay(next) } }
     func select(_ event: PlannerEvent) { if !dayRange(day).contains(event.startAt) { selectDay(event.startAt) }; selectedID = event.id }
-    @discardableResult
-    func save(_ input: EventInput, id: String?) -> Bool {
-        do {
-            let event = try store.saveLocal(input, id: id)
-            selectDay(event.startAt); selectedID = event.id; tick()
-            Task { await webhooks.flush() }
-            return true
-        } catch { report(error); return false }
+    func save(_ input: EventInput, id: String?) throws {
+        // Form errors belong to the sheet, not the underlying window's alert.
+        let event = try store.saveLocal(input, id: id)
+        selectDay(event.startAt); selectedID = event.id; tick()
+        Task { await webhooks.flush() }
     }
     @discardableResult
     func saveNotes(id: String, text: String) -> Bool {

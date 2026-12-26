@@ -5,6 +5,8 @@
 - Secrets.swift: Keychain, secure random, CryptoKit HMAC.
 - Scheduler.swift: due, repeat, ack, вебхук worker.
 - HTTP.swift: Network.framework loopback GET API, Bearer, no redirects.
+- Updates.swift: порівняння версій, валідація метаданих GitHub Releases, SHA-256 та ARM64 Mach-O.
+- Sources/DaybarApp/UpdateManager.swift: явна перевірка й встановлення нової версії, локальна резервна копія .app, перезапуск, без змін у базі даних.
 - Sources/DaybarApp/PlannerModel.swift: композиція, @MainActor, таймери, sleep/wake.
 - Notifications.swift: UserNotifications, нативні дії та fallback.
 - DaybarApp.swift: AppKit NSStatusItem, NSWindow та NSPanel, SwiftUI lifecycle.

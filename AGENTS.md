@@ -12,6 +12,7 @@ Read README.md, docs/DEVELOPMENT.md, docs/ARCHITECTURE.md and docs/INTEGRATIONS.
 - Local-only storage by default. Never commit user data, secrets, database, signing credentials. Use Apple Keychain.
 - Outbox atomically records event changes only when user configures HTTPS + secret; sign exact JSON bytes, no redirects; persistent retries. Do not log event payload, Authorization or secrets.
 - Read API stays 127.0.0.1 only, disabled by default with Bearer authentication, no CORS and no write access. Never expose it by binding 0.0.0.0.
+- Updates: user-initiated only, fixed repository, newer version, exact release asset, SHA-256/size, verify app bundle ID/version/ARM64/code signature, backup, keep Gatekeeper quarantine. Never run downloaded scripts or erase user data. GitHub digest is not independent publisher signing; before stable distribution migrate to Developer ID/notarization and signed update feed.
 - Preserve menu-bar behavior, native UserNotifications action, fallback acknowledgement panel, light/dark theme.
 - Keep actual DMG packaging workflow and test arm64 architecture, app bundle, mounted image and signature. Public release with Developer ID/notarization when credentials provided; mark ad-hoc preview honestly. Do not disable Gatekeeper or claim untested interactions.
 - A future iOS/iPad app must be SwiftUI with platform-appropriate notifications and background limits, not a desktop port. Share DTOs, pure logic and contracts.

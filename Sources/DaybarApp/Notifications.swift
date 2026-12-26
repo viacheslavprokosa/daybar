@@ -64,6 +64,20 @@ final class NotificationManager: NSObject, UNUserNotificationCenterDelegate {
             }
         }
     }
+    func testNotification() async throws {
+        let settings = await center.notificationSettings()
+        guard settings.authorizationStatus == .authorized || settings.authorizationStatus == .provisional else {
+            throw DaybarError("Сповіщення не дозволені. Натисніть «Запросити дозвіл» або відкрийте System Settings → Notifications → Daybar.")
+        }
+        guard settings.alertSetting != .disabled else {
+            throw DaybarError("Банери вимкнені. Увімкніть сповіщення Daybar у системних налаштуваннях.")
+        }
+        let content = UNMutableNotificationContent()
+        content.title = "Daybar — тест"
+        content.body = "Якщо ви це бачите, системні сповіщення працюють."
+        content.sound = .default
+        try await center.add(UNNotificationRequest(identifier: "test-"+UUID().uuidString, content:content, trigger:nil))
+    }
     func clear(_ id: String) {
         visibleIDs.remove(id)
         center.removePendingNotificationRequests(withIdentifiers: [id])

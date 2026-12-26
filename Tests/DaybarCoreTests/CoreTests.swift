@@ -87,6 +87,57 @@ final class CoreTests: XCTestCase {
         invalid = input(); invalid.endAt = invalid.startAt
         XCTAssertThrowsError(try invalid.validated())
     }
+    func testFieldValidationAndCorrectedRetry() throws {
+        let store = try Storage(path:":memory:")
+        var value = input()
+        value.title = " "
+        value.endAt = value.startAt
+        XCTAssertEqual(value.validationIssues,[.titleRequired,.invalidDateRange])
+        XCTAssertThrowsError(try store.saveLocal(value,now:now))
+        XCTAssertTrue(try store.list(dayRange(now)).isEmpty)
+        value.title = "  Виправлено  "
+        value.endAt = value.startAt.addingTimeInterval(300)
+        XCTAssertTrue(value.validationIssues.isEmpty)
+        let saved = try store.saveLocal(value,now:now)
+        XCTAssertEqual(saved.title,"Виправлено")
+        XCTAssertEqual(try store.list(dayRange(now)).count,1)
+    }
+    func testAllDayEditorDatesAreInclusive() throws {
+        var calendar = Calendar(identifier:.gregorian)
+        calendar.timeZone = TimeZone(identifier:"Europe/Berlin")!
+        let start = calendar.date(from:DateComponents(year:2026,month:3,day:29,hour:12))!
+        let editor = EventInput(title:"День",startAt:start,endAt:start,allDay:true)
+        let value = try editor.fromEditor(calendar:calendar).validated()
+        XCTAssertEqual(value.endAt.timeIntervalSince(value.startAt),23*3600)
+        let event = PlannerEvent(id:"1",source:.local,title:value.title,startAt:value.startAt,endAt:value.endAt,allDay:true)
+        XCTAssertEqual(EventInput.forEditor(event:event,calendar:calendar).fromEditor(calendar:calendar),value)
+        var invalid = editor
+        invalid.endAt = calendar.date(byAdding:.day,value:-1,to:start)!
+        XCTAssertEqual(invalid.fromEditor(calendar:calendar).validationIssues,[.invalidDateRange])
+    }
+    func testSchedulerPastLimitAndCurrentEvent() throws {
+        let store = try Storage(path:":memory:")
+        let old = try store.saveLocal(input(start:now.addingTimeInterval(-4*86400)),now:now)
+        let current = try store.saveLocal(input(),now:now)
+        let due = try Scheduler(store:store).tick(now:now,repeatMinutes:3)
+        XCTAssertEqual(due.map(\.id),[current.id])
+        XCTAssertEqual(try store.get(old.id)?.status,.pending)
+    }
+    func testReleaseCatalogOnlyAcceptsNewVerifiedRepoAssets() throws {
+        let correct = "sha256:ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+        func release(_ tag: String, host: String = "github.com", digest: String? = nil, draft: Bool = false) -> [String:Any] {
+            ["tag_name":tag,"draft":draft,"prerelease":true,"assets":[["name":"Daybar-macos-arm64.dmg","size":3,"digest":digest ?? correct,"browser_download_url":"https://\(host)/viacheslavprokosa/daybar/releases/download/\(tag)/Daybar-macos-arm64.dmg"]]]
+        }
+        let fixtures = [release("v0.2.9"),release("v0.2.10"),release("v0.1.0"),release("v0.3.0",draft:true),release("v0.4.0",host:"example.org"),release("v0.5.0",digest:"sha256:bad")]
+        let data = try JSONSerialization.data(withJSONObject:fixtures)
+        let update = try XCTUnwrap(UpdateCatalog.latest(in:data,current:"0.2.1"))
+        XCTAssertEqual(update.version,"0.2.10")
+        XCTAssertTrue(UpdateCatalog.verify(Data("abc".utf8),update:update))
+        XCTAssertFalse(UpdateCatalog.verify(Data("abd".utf8),update:update))
+        XCTAssertNil(try UpdateCatalog.latest(in:data,current:"0.2.10"))
+        XCTAssertTrue(UpdateCatalog.isARM64Executable(Data([0xcf,0xfa,0xed,0xfe,0x0c,0x00,0x00,0x01])))
+        XCTAssertFalse(UpdateCatalog.isARM64Executable(Data([0xcf,0xfa,0xed,0xfe,0x07,0x00,0x00,0x01])))
+    }
     @MainActor func testReadAPIWithBearer() async throws {
         let store = try Storage(path:":memory:"), secrets = MemorySecrets()
         let current = Calendar.current.startOfDay(for:Date()).addingTimeInterval(9*3600)
