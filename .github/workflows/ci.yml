@@ -1,4 +1,4 @@
-name: Daybar Native
+name: Daybar CI
 on:
   push:
     branches:
@@ -15,7 +15,7 @@ on:
           - macos-15
           - macos-15-intel
           - macos-26
-        default: macos-15
+        default: macos-15-intel
       publish_preview:
         description: Publish a new non-notarized preview release after checks
         required: false
@@ -30,14 +30,16 @@ jobs:
   build:
     # Draft native release PRs already build on push; validate the merge when ready for review.
     if: github.event_name != 'pull_request' || !github.event.pull_request.draft || github.event.pull_request.head.repo.full_name != github.repository || !startsWith(github.head_ref, 'release/native-v')
-    # Temporary Intel fallback for preview release pushes while ARM runners are unavailable.
-    # Main and regular pull requests continue to test on Apple Silicon.
-    runs-on: ${{ inputs.runner || (github.event_name == 'push' && startsWith(github.ref, 'refs/heads/release/native-v') && 'macos-15-intel' || 'macos-15') }}
+    # Intel hosts are more readily available; every installer explicitly targets arm64.
+    # Run manual ARM64-host checks before stable releases.
+    runs-on: ${{ inputs.runner || 'macos-15-intel' }}
     timeout-minutes: 25
     outputs:
       test_arch: ${{ steps.host.outputs.arch }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1 (Node 24)
+        with:
+          persist-credentials: false
       - name: Report macOS build host and SDK
         id: host
         run: |
@@ -49,26 +51,29 @@ jobs:
           xcrun --sdk macosx --show-sdk-path
       - name: Run unit and integration tests on host
         timeout-minutes: 5
-        run: swift test
+        run: swift test -Xswiftc -warnings-as-errors
       - name: Build and verify native ARM64 DMG
         timeout-minutes: 10
         run: bash scripts/package.sh
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2 (Node 24)
         with:
           name: Daybar-native-macos-arm64
           path: |
             release/Daybar-macos-arm64.dmg
             release/Daybar-macos-arm64.sha256
           if-no-files-found: error
+          retention-days: 7
   publish-preview:
-    if: (github.event_name == 'push' && startsWith(github.ref, 'refs/heads/release/native-v')) || (github.event_name == 'workflow_dispatch' && inputs.publish_preview)
+    if: (github.event_name == 'push' && startsWith(github.ref, 'refs/heads/release/native-v')) || (github.event_name == 'workflow_dispatch' && inputs.publish_preview && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/release/native-v')))
     needs: build
     runs-on: ubuntu-latest
     permissions:
       contents: write
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1 (Node 24)
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2 (Node 24)
         with:
           name: Daybar-native-macos-arm64
           path: installer
@@ -84,13 +89,10 @@ jobs:
             test "$GITHUB_REF" = "refs/heads/release/native-$tag"
           fi
           if gh release view "$tag" >/dev/null 2>&1; then
-            echo "Release already exists; choose a new version."
-            exit 1
+            echo "Release $tag already exists; leaving its tag and assets unchanged."
+            exit 0
           fi
           (cd installer && sha256sum -c Daybar-macos-arm64.sha256)
           gh release create "$tag" installer/Daybar-macos-arm64.dmg installer/Daybar-macos-arm64.sha256 \
             --target "$GITHUB_SHA" --title "Daybar $version — Native macOS" --prerelease \
             --notes "Native SwiftUI/AppKit application for Apple Silicon. Internal offline calendar. Download DMG, drag Daybar to Applications, then launch it. Ad-hoc signed; Apple notarization not configured. Automated tests ran on $TEST_ARCH; installer executable verified as arm64. Preview: verify native notifications on your own Mac."
-          if gh release view v0.1.0 >/dev/null 2>&1; then
-            gh release edit v0.1.0 --title "Daybar 0.1.0 — Electron legacy (superseded)" --notes "Legacy Electron preview. Superseded by Daybar 0.2.0 and later native SwiftUI/AppKit builds."
-          fi

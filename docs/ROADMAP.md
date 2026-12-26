@@ -1,5 +1,13 @@
-# Roadmap
+# Розвиток Daybar
 
-The project now uses native Swift and SwiftUI, with no Electron or Google Calendar integration. Next: macOS native UI acceptance, notification permission diagnostics, backup/export, optional recurrence and schema migrations, distribution signing.
+## macOS
 
-For iPhone/iPad create an iOS SwiftUI target that shares portable event model, scheduler semantics and storage contract. AppKit / menu bar stays in macOS app only. iOS does not guarantee one-minute background timers; use scheduled UserNotifications and action categories, refresh on launch and system-granted background opportunities. Notes and ack states remain local unless the owner explicitly requests cross-device sync; plan versioned authenticated HTTPS or optional iCloud only with consent.
+- Ручна перевірка нативного UI, нагадувань, переходу між версіями й дозволів.
+- Експорт/резервне копіювання календаря, повторювані події, міграції схеми.
+- Developer ID, Apple notarization і незалежно підписаний канал оновлень для стабільного релізу.
+
+## iPhone та iPad
+
+Окремі нативні SwiftUI-цілі. Спільними можуть бути переносимі DTO, логіка календаря, статуси та контракти даних. AppKit і menu bar лишаються тільки на macOS.
+
+iOS/iPadOS не гарантують щохвилинні фонові таймери: потрібні заплановані UserNotifications з діями, оновлення під час запуску та системно дозволена фонова робота. Примітки й підтвердження залишаються локальними, доки власник явно не попросить синхронізацію. Тоді спроєктувати версійний захищений HTTPS або опціональний iCloud.

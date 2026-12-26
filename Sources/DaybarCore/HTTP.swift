@@ -53,6 +53,24 @@ private final class HTTPConnection {
     }
 }
 
+// NWListener state callbacks can arrive concurrently with cancellation. Take the
+// continuation exactly once, under a lock, and resume it outside the lock.
+private final class ListenerStartup: @unchecked Sendable {
+    private let lock = NSLock()
+    private var continuation: CheckedContinuation<UInt16, Error>?
+    init(_ continuation: CheckedContinuation<UInt16, Error>) { self.continuation = continuation }
+    @discardableResult
+    func finish(_ result: Result<UInt16, Error>) -> Bool {
+        lock.lock()
+        let pending = continuation
+        continuation = nil
+        lock.unlock()
+        guard let pending else { return false }
+        pending.resume(with: result)
+        return true
+    }
+}
+
 /// A tiny GET-only loopback transport used by the read API.
 public final class LoopbackHTTPServer {
     private let queue = DispatchQueue(label: "com.daybar.loopback")
@@ -67,19 +85,23 @@ public final class LoopbackHTTPServer {
         self.listener = listener
         listener.newConnectionHandler = { [queue] connection in HTTPConnection(connection, queue: queue, handler: handler).start() }
         return try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<UInt16, Error>) in
-            var finished = false
+            let startup = ListenerStartup(continuation)
             listener.stateUpdateHandler = { state in
-                guard !finished else { return }
+                let result: Result<UInt16, Error>
                 switch state {
                 case .ready:
-                    finished = true
-                    if let port = listener.port?.rawValue { continuation.resume(returning: port) }
-                    else { continuation.resume(throwing: DaybarError("Loopback port unavailable")) }
-                case let .failed(error):
-                    finished = true; continuation.resume(throwing: error)
-                case .cancelled:
-                    finished = true; continuation.resume(throwing: DaybarError("Loopback listener cancelled"))
-                default: break
+                    if let port = listener.port?.rawValue { result = .success(port) }
+                    else { result = .failure(DaybarError("Loopback port unavailable")) }
+                case let .failed(error): result = .failure(error)
+                case .cancelled: result = .failure(DaybarError("Loopback listener cancelled"))
+                default: return
+                }
+                if startup.finish(result) { listener.stateUpdateHandler = nil }
+            }
+            queue.asyncAfter(deadline: .now()+5) {
+                if startup.finish(.failure(DaybarError("Loopback listener startup timed out"))) {
+                    listener.stateUpdateHandler = nil
+                    listener.cancel()
                 }
             }
             listener.start(queue: queue)

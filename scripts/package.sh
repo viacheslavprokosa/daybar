@@ -4,7 +4,7 @@ cd "$(dirname "$0")/.."
 test "$(uname -s)" = Darwin
 # Intel and Apple Silicon macOS SDKs can both target arm64. Only ship the verified arm64 binary.
 version="$(cat VERSION)"
-swift build -c release --arch arm64
+swift build -c release --arch arm64 -Xswiftc -warnings-as-errors
 bin="$(swift build -c release --arch arm64 --show-bin-path)/Daybar"
 test -x "$bin"
 test "$(lipo -archs "$bin")" = arm64

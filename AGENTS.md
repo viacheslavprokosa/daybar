@@ -1,27 +1,30 @@
-# Daybar — AI coding instructions
+# Daybar — agent instructions
 
-## Product and constraints
-Maintain a true native Apple Silicon macOS app using SwiftUI/AppKit and Swift. Deliver a standalone .app via a verified ARM64 .dmg. Installation must not require terminal, npm, Git, Node or a browser. Do not reintroduce Electron, Tauri/WebView, JavaScript runtime or Google Calendar/OAuth. Its own local calendar is the primary and only data source. User-facing UI and simple installation README are Ukrainian.
+## Product contract
 
-Read README.md, docs/DEVELOPMENT.md, docs/ARCHITECTURE.md and docs/INTEGRATIONS.md before changes. For iOS/iPad read docs/ROADMAP.md. Keep developer instructions separate from the user README.
+- Native SwiftUI/AppKit macOS app for Apple Silicon; macOS 13+, SwiftPM. Ship a verified ARM64 .app in a DMG. User installation must not require developer tooling or Terminal.
+- Local calendar is the only event source. No Electron, WebView, Tauri, Node.js runtime, Google Calendar or OAuth.
+- Keep interface and user documentation in Ukrainian. Preserve menu bar, hourly calendar, event editor, notes, acknowledgement, native notification action/audio and optional reminder window. Never regress the already-working M1 notifications.
+- Read README.md and relevant docs/ before work; for mobile read docs/ROADMAP.md. Do not duplicate developer instructions in README.
 
-## Engineering
-- SwiftPM targets DaybarCore (Foundation/SQLite/Network/CryptoKit/Keychain) and DaybarApp (SwiftUI/AppKit).
-- Model mutations, scheduler and SQLite run on the main actor in app runtime. Keep UI/state logic separate from native notification and networking services. Add or improve tests for changed behavior.
-- UTC timestamps (ISO8601), local calendar day ranges, end exclusive. SQLite transactions and persistent acknowledgement; repeat signals do not create duplicate fire webhooks; reschedule start resets status, notes/title/end do not.
-- Local-only storage by default. Never commit user data, secrets, database, signing credentials. Use Apple Keychain.
-- Outbox atomically records event changes only when user configures HTTPS + secret; sign exact JSON bytes, no redirects; persistent retries. Do not log event payload, Authorization or secrets.
-- Read API stays 127.0.0.1 only, disabled by default with Bearer authentication, no CORS and no write access. Never expose it by binding 0.0.0.0.
-- Updates: user-initiated only, fixed repository, newer version, exact release asset, SHA-256/size, verify app bundle ID/version/ARM64/code signature, backup, keep Gatekeeper quarantine. Never run downloaded scripts or erase user data. GitHub digest is not independent publisher signing; before stable distribution migrate to Developer ID/notarization and signed update feed.
-- Preserve menu-bar behavior, native UserNotifications action, fallback acknowledgement panel, light/dark theme.
-- Keep actual DMG packaging workflow and test arm64 architecture, app bundle, mounted image and signature. Public release with Developer ID/notarization when credentials provided; mark ad-hoc preview honestly. Do not disable Gatekeeper or claim untested interactions.
-- A future iOS/iPad app must be SwiftUI with platform-appropriate notifications and background limits, not a desktop port. Share DTOs, pure logic and contracts.
+## Architecture and invariants
 
-## Workflow
-1. Inspect relevant source and docs. Confirm requirements.
-2. Make changes on a focused branch, add tests. Never destructively migrate data.
-3. Run swift test and scripts/package.sh on macOS ARM64. Check native UI and permission interactions on real Mac.
-4. Update docs and version when releasing. Give user the actual DMG asset in GitHub Releases (never just developer commands).
-5. Describe checks actually run and outstanding native manual tests. Build artifacts remain uncommitted.
+- Sources/DaybarCore: DTOs, SQLite, scheduler, Keychain, HTTP API, webhook queue, update catalog. Sources/DaybarApp: SwiftUI/AppKit, state, native notifications and installer. Tests/DaybarCoreTests covers core and integration behavior.
+- Keep storage mutations/main app state on the main actor. Network callback state must be synchronized; no unchecked Sendable without a documented invariant. Avoid duplicated logic and new dependencies unless necessary.
+- Local SQLite at ~/Library/Application Support/Daybar/daybar-native.sqlite. Never erase or destructively migrate user data. Persist status and notes, use UTC ISO8601 instants and local-day ranges with exclusive end. Editing start resets acknowledgement; editing notes/title/end does not. All-day events do not fire; catch-up for pending timed events is 24h.
+- Field validation must be visible inside the editor. Do not show stale validation alerts after successful saving.
+- Keychain for secrets. Do not commit credentials, user data or DB files. Webhooks only configured HTTPS, HMAC over exact bytes, no redirects, persistent bounded retries and one first-fire delivery. Never log event payloads or authorization headers.
+- Read API binds only 127.0.0.1, disabled by default, bearer auth, GET /events/today, no CORS or write route.
+- Updates: user-initiated, fixed repository, newer version, exact release asset, verify GitHub SHA-256/size, bundle ID/version/ARM64/code signature, backup app and preserve quarantine. Never run downloaded scripts or erase user data. GitHub digest is not independent publisher signing. Stable distribution requires Developer ID/notarization and signed update feed.
 
-Release/native-vX.Y.Z branch triggers package and preview publication only after successful checks. Normal main builds don't publish. Do not overwrite released version assets silently.
+## Git and CI
+
+1. Start from current `main` on a focused branch. Preserve released tags/assets and history; no force pushes. Make changes, update tests/docs and open a PR. Merge only after successful checks and appropriate approval.
+2. Run `swift test -Xswiftc -warnings-as-errors` and `bash scripts/package.sh` on macOS. CI may use an Intel host to compile the ARM64 artifact, but distinguish host tests from actual Apple Silicon execution. Never claim untested UI or macOS permissions.
+3. Keep official Actions pinned to reviewed immutable SHAs with Node 24, minimal permissions, concurrency cancellation and explicit timeouts. Do not hide warnings. Avoid duplicate builds and keep artifacts out of Git.
+4. For a new preview: bump VERSION and bundle version, create `release/native-vX.Y.Z` from validated main (or dispatch CI from main with publish_preview). Publish only after tests, architecture, signature, mounted DMG and checksum pass. Existing tags/releases are immutable; CI must not replace them.
+5. For stable releases, verify on actual Apple Silicon including notifications, update/restart, user data, Keychain and permissions. Do not disable Gatekeeper. Link the verified published DMG for users; disclose remaining limitations.
+
+## Mobile roadmap
+
+Use SwiftUI with shared portable DTOs and contracts. AppKit/menu bar remain macOS-only. iOS/iPadOS background scheduling and notifications require their own platform implementation; no implicit cloud sync.

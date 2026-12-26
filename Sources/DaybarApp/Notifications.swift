@@ -55,11 +55,13 @@ final class NotificationManager: NSObject, UNUserNotificationCenterDelegate {
                 content.sound = .default
                 content.categoryIdentifier = self.category
                 content.userInfo = ["eventID": event.id]
-                self.center.add(UNNotificationRequest(identifier: event.id, content: content, trigger: nil)) { [weak self] error in
-                    if error != nil { Task { @MainActor in
-                        guard let self, self.visibleIDs.contains(event.id) else { return }
-                        NSSound.beep(); self.showReminder()
-                    } }
+                do {
+                    try await self.center.add(UNNotificationRequest(identifier: event.id, content: content, trigger: nil))
+                    // An acknowledgement may arrive while the async submission is in flight.
+                    if !self.visibleIDs.contains(event.id) { self.clear(event.id) }
+                } catch {
+                    guard self.visibleIDs.contains(event.id) else { return }
+                    NSSound.beep(); self.showReminder()
                 }
             }
         }
