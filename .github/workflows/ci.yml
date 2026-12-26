@@ -1,8 +1,17 @@
 name: Daybar CI
 on:
   push:
+    branches:
+      - main
+      - 'release/v*'
   pull_request:
   workflow_dispatch:
+    inputs:
+      publish_preview:
+        description: Publish a new non-notarized preview release after checks
+        required: false
+        type: boolean
+        default: false
 permissions:
   contents: read
 jobs:
@@ -23,9 +32,10 @@ jobs:
       - run: npm run typecheck
       - run: npm test
   package-arm64:
-    if: github.event_name == 'workflow_dispatch'
+    if: github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && startsWith(github.ref, 'refs/heads/release/v'))
     needs: checks
     runs-on: macos-15
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -34,10 +44,67 @@ jobs:
           cache: npm
       - run: test "$(uname -m)" = arm64
       - run: npm ci
-      - run: npm run dist:arm64
+      - name: Build ARM64 DMG with explicit ad-hoc signing
+        run: npm run dist:arm64 -- --config.mac.identity=- --publish never
         env:
           CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+      - name: Verify the application and installer
+        shell: bash
+        run: |
+          set -euo pipefail
+          app="release/mac-arm64/Daybar.app"
+          test -d "$app"
+          test "$(lipo -archs "$app/Contents/MacOS/Daybar")" = arm64
+          codesign --verify --deep --strict --verbose=2 "$app"
+          test -f "$app/Contents/Resources/app.asar"
+          /usr/libexec/PlistBuddy -c 'Print :LSUIElement' "$app/Contents/Info.plist" | grep -q true
+          set -- release/*.dmg
+          test "$#" -eq 1
+          test -f "$1"
+          mkdir -p installer
+          cp "$1" installer/Daybar-macos-arm64.dmg
+          hdiutil verify installer/Daybar-macos-arm64.dmg
+          mount_dir="$(mktemp -d)"
+          trap 'hdiutil detach "$mount_dir" >/dev/null 2>&1 || true; rmdir "$mount_dir" || true' EXIT
+          hdiutil attach -nobrowse -readonly -mountpoint "$mount_dir" installer/Daybar-macos-arm64.dmg
+          test -d "$mount_dir/Daybar.app"
+          test -L "$mount_dir/Applications"
+          test "$(lipo -archs "$mount_dir/Daybar.app/Contents/MacOS/Daybar")" = arm64
+          codesign --verify --deep --strict "$mount_dir/Daybar.app"
+          (cd installer && shasum -a 256 Daybar-macos-arm64.dmg > Daybar-macos-arm64.sha256)
       - uses: actions/upload-artifact@v4
         with:
-          name: daybar-arm64-unsigned
-          path: release/*.dmg
+          name: Daybar-macos-arm64
+          path: installer/*
+          if-no-files-found: error
+  publish-preview:
+    if: (github.event_name == 'push' && startsWith(github.ref, 'refs/heads/release/v')) || (github.event_name == 'workflow_dispatch' && inputs.publish_preview)
+    needs: package-arm64
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: Daybar-macos-arm64
+          path: installer
+      - name: Publish new preview release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          version="$(node -p 'require("./package.json").version')"
+          tag="v$version"
+          if [[ "$GITHUB_REF" == refs/heads/release/* ]]; then
+            test "$GITHUB_REF" = "refs/heads/release/$tag"
+          fi
+          if gh release view "$tag" >/dev/null 2>&1; then
+            echo "Release $tag already exists; choose a new version."
+            exit 1
+          fi
+          (cd installer && sha256sum -c Daybar-macos-arm64.sha256)
+          gh release create "$tag" installer/Daybar-macos-arm64.dmg installer/Daybar-macos-arm64.sha256 \
+            --target "$GITHUB_SHA" --title "Daybar $version — macOS ARM64 Preview" \
+            --prerelease --notes "Test build for Apple Silicon Macs. Download the DMG, drag Daybar to Applications, then launch it. Ad-hoc signed; not notarized by Apple. Native notification behavior must be verified on a real Mac."

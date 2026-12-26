@@ -3,7 +3,7 @@
 ## Goal
 Maintain a macOS Apple Silicon menu-bar planner with local-first calendar data, Google Calendar read-only import, acknowledgement-first reminders, signed outbound webhooks, and a loopback read API. Preserve the lightweight Electron/TypeScript architecture unless the owner explicitly requests a migration.
 
-Read `README.md`, `docs/ARCHITECTURE.md`, `docs/INTEGRATIONS.md`, and `docs/TESTING.md` before changing behavior. For mobile requests, also read `docs/ROADMAP.md`.
+Read `README.md`, `docs/DEVELOPMENT.md`, `docs/ARCHITECTURE.md`, `docs/INTEGRATIONS.md`, and `docs/TESTING.md` before changing behavior. For mobile requests, also read `docs/ROADMAP.md`.
 
 ## Engineering rules
 - TypeScript strict; use small focused modules and explicit types. Prefer the standard Node/Electron APIs and avoid extra dependencies unless justified.
@@ -18,6 +18,11 @@ Read `README.md`, `docs/ARCHITECTURE.md`, `docs/INTEGRATIONS.md`, and `docs/TEST
 - Keep the read API loopback-only, disabled by default, bearer-authenticated, no CORS, no write methods. Never expose it publicly by binding to all interfaces. External integrations require a separate authenticated HTTPS gateway with explicit owner consent.
 - User-facing UI is Ukrainian. Preserve macOS minimal design, keyboard accessibility and light/dark theme.
 - For release behavior do not weaken Gatekeeper, signing, notarization or Keychain requirements. Test on a real arm64 Mac before claiming native functionality verified.
+
+## Product delivery
+- The owner's expected deliverable is an installable macOS ARM64 DMG containing a standalone Daybar.app, not a development server or instructions to run npm. Keep the top-level README focused on downloading, installing and opening the application; isolate developer commands in docs/DEVELOPMENT.md.
+- Use GitHub Actions to produce a verified DMG; provide an installable release asset for release requests. A pre-release must explicitly disclose ad-hoc signing and missing Apple notarization. Do not publish a production-ready claim without the actual native acceptance tests and Developer ID distribution signing.
+- Electron is a self-contained desktop application runtime, not a SwiftUI/AppKit UI. Be honest about this distinction; if the owner requests migration to native Swift, plan it explicitly.
 
 ## Workflow for changes
 1. Inspect relevant source, tests and docs. Confirm requirements and compatibility.
